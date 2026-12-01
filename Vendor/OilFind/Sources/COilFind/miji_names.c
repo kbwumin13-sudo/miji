@@ -143,3 +143,17 @@ size_t miji_match_names_batch(const uint8_t *names, const uint32_t *name_off,
     }
     return count;
 }
+
+int miji_ascii_path(const uint8_t *bytes, size_t length) {
+    while (length >= sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, bytes, sizeof(word));
+        if (word & UINT64_C(0x8080808080808080)) return 0;
+        bytes += sizeof(word);
+        length -= sizeof(word);
+    }
+    for (size_t i = 0; i < length; i++) {
+        if (bytes[i] & 0x80) return 0;
+    }
+    return 1;
+}

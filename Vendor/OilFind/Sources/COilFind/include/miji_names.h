@@ -33,4 +33,7 @@ size_t miji_match_names_batch(const uint8_t *names, const uint32_t *name_off,
                               uint32_t first, uint32_t end,
                               const MijiNameTerm *terms, size_t term_count,
                               uint32_t *ids, int32_t *scores);
+/* True when every path byte is ASCII. The caller can then match printable
+ * query terms by byte without crossing Unicode grapheme boundaries. */
+int miji_ascii_path(const uint8_t *bytes, size_t length);
 #endif

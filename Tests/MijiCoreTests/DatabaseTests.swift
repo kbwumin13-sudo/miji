@@ -37,6 +37,22 @@ final class DatabaseTests: XCTestCase {
         return file
     }
 
+    func testCatalogPinyinKeysMatchOriginalCharacterRules() {
+        let printable = (32...126).map { String(UnicodeScalar($0)!) }
+        let samples = ["", "README.md", "  ABC--123.zip ", "a...b_C9", "重庆音乐",
+                       "Résumé", "e\u{301}.txt", "x\r\ny", "emoji-👩‍💻", "file\u{7f}name",
+                       printable.joined()] + printable.map { "Ab\($0)C9" }
+        for name in samples {
+            let latin = name.utf8.allSatisfy { (0x20...0x7e).contains($0) } ? name :
+                (name.applyingTransform(.toLatin, reverse: false) ?? name)
+                    .applyingTransform(.stripDiacritics, reverse: false) ?? name
+            let words = QueryParser.normalize(latin).split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            let actual = SearchDatabase.pinyin(name)
+            XCTAssertEqual(actual.0, words.joined(), name.debugDescription)
+            XCTAssertEqual(actual.1, String(words.compactMap(\.first)), name.debugDescription)
+        }
+    }
+
     func testChineseShortWordsTrigramAndPinyin() throws {
         let math = try insert("课程/数学分析笔记.pdf", content: ExtractedContent(text: "证明：连续函数在闭区间上有界。期末复习材料。", pages: 2))
         let photo = try insert("照片/旅行截图.png", content: ExtractedContent(text: "上海虹桥站", labels: ["火车", "train", "旅行照片"]))

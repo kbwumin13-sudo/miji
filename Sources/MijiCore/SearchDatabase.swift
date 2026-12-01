@@ -956,10 +956,33 @@ public final class SearchDatabase: @unchecked Sendable {
     }
 
     static func pinyin(_ name: String) -> (String, String) {
-        // The transliterators leave printable ASCII unchanged. Filenames in
-        // large source trees otherwise pay for two ICU calls for every insert.
-        let latin = name.utf8.allSatisfy { (0x20...0x7e).contains($0) } ? name :
-            (name.applyingTransform(.toLatin, reverse:false) ?? name).applyingTransform(.stripDiacritics, reverse:false) ?? name
+        // ICU leaves printable ASCII unchanged. Build both keys from the same
+        // bytes so common names do not need Character segmentation or two joins.
+        var ascii = name
+        if let keys = ascii.withUTF8({ bytes -> (String, String)? in
+            guard bytes.allSatisfy({ (0x20...0x7e).contains($0) }) else { return nil }
+            var full: [UInt8] = []
+            full.reserveCapacity(bytes.count)
+            var initials: [UInt8] = []
+            var beginsWord = true
+            for byte in bytes {
+                let lower = (65...90).contains(byte) ? byte | 0x20 : byte
+                guard (97...122).contains(lower) || (48...57).contains(lower) else {
+                    beginsWord = true
+                    continue
+                }
+                full.append(lower)
+                if beginsWord {
+                    initials.append(lower)
+                    beginsWord = false
+                }
+            }
+            return (String(decoding: full, as: UTF8.self), String(decoding: initials, as: UTF8.self))
+        }) {
+            return keys
+        }
+        let latin = (name.applyingTransform(.toLatin, reverse:false) ?? name)
+            .applyingTransform(.stripDiacritics, reverse:false) ?? name
         let words = QueryParser.normalize(latin).split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         return (words.joined(), String(words.compactMap(\.first)))
     }

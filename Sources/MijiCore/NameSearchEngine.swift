@@ -435,7 +435,8 @@ public final class NameSearchEngine: @unchecked Sendable {
     private func pathMatches(_ matcher: NamePathMatcher, current: NameSnapshot, options: SearchOptions, reader: NameMetadataReader) throws -> [UInt64] {
         var sql = "SELECT id,relative_path FROM files"
         if options.rootID != nil { sql += " WHERE root_id=?" }
-        sql += " ORDER BY id"
+        // The bitset is order-independent. SQLite can read both the rowid and
+        // the path from UNIQUE(root_id, relative_path) without visiting files.
         let rows = try reader.prepare(sql)
         defer { sqlite3_finalize(rows) }
         if let root = options.rootID { try reader.bind([root], to: rows) }

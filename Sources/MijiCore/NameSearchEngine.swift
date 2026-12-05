@@ -464,7 +464,7 @@ private struct NamePathMatcher {
     func matches(_ row: OpaquePointer, column: Int32, reader: NameMetadataReader) -> Bool {
         if let ascii, let bytes = sqlite3_column_text(row, column) {
             let count = Int(sqlite3_column_bytes(row, column))
-            if miji_ascii_path(bytes, count) != 0 {
+            if miji_path_supports_ascii_terms(bytes, count) != 0 {
                 for (term, needle) in zip(terms, ascii) {
                     let found = needle.withUnsafeBufferPointer {
                         sift_contains(bytes, count, $0.baseAddress, $0.count, 0) != 0

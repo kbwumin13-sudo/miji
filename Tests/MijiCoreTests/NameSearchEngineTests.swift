@@ -220,6 +220,15 @@ final class NameSearchEngineTests: XCTestCase {
         XCTAssertEqual(try e.search("path:课程", options: SearchOptions(rootID: "local", sort: .modified)), [1100, 1025, 1024, 1])
     }
 
+    func testASCIIPathTermsInHanDirectoriesKeepUnicodeCaseFolding() throws {
+        try add(1, "一/BOOKS/龿.pdf", name: "marker.pdf")
+        try add(2, "龿/BOOKS/一.pdf", name: "marker.pdf")
+        try add(3, "一/BOO/KS.pdf", name: "marker.pdf")
+        let e = try engine()
+        XCTAssertEqual(try e.search("marker path:books"), [1, 2])
+        XCTAssertEqual(try e.search("marker -path:books"), [3])
+    }
+
     func testPrintableASCIIPathFastPathPreservesUnicodeAndExcludedTerms() throws {
         try add(1, "SWIFT/ALPHA Beta.pdf", name: "marker.pdf")
         try add(2, "swift/资料/alpha beta.pdf", name: "marker.pdf")

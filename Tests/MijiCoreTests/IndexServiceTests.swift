@@ -988,3 +988,66 @@ extension IndexServiceTests {
         XCTAssertEqual(try db.statistics().files,0)
     }
 }
+
+extension IndexServiceTests {
+    func testBatchRespectsPerRootCursorsAndAdvancesIgnoredEvents() throws {
+        let (base, folder, db, root) = try incrementalFixture()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let child = folder.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        let ignored = child.appendingPathComponent("ignored")
+        let url = db.url.appendingPathExtension("incremental.json")
+        var state = IncrementalIndexState()
+        state.roots[root.id] = .init(path: root.path, cursor: 10, pending: [])
+        state.roots["nested"] = .init(path: child.path, cursor: 12, pending: [])
+        try state.write(url)
+        let service = IndexService(database: db, ignoredPaths: [ignored.path],
+                                   extractor: { _,_ in ExtractedContent() }, watchEvents: false)
+        defer { service.stop() }
+        service.setUserActive(true)
+        service.receiveEvents([
+            FileChangeEvent(path: ignored.path, id: 15),
+            FileChangeEvent(path: child.appendingPathComponent("first").path, id: 12),
+            FileChangeEvent(path: child.appendingPathComponent("A.app/Contents/info").path, id: 13),
+            FileChangeEvent(path: child.appendingPathComponent("second").path, id: 13),
+            FileChangeEvent(path: child.appendingPathComponent("zero").path)
+        ])
+        let saved = IncrementalIndexState.read(url)
+        XCTAssertEqual(saved.roots[root.id]?.pending, ["sub/A.app", "sub/first", "sub/second", "sub/zero"])
+        XCTAssertEqual(saved.roots["nested"]?.pending, ["A.app", "second", "zero"])
+        XCTAssertEqual(saved.roots[root.id]?.cursor, 15)
+        XCTAssertEqual(saved.roots["nested"]?.cursor, 15)
+
+        service.receiveEvents([FileChangeEvent(path: ignored.path, flags: FileWatcher.droppedEventFlag, id: 1),
+                               FileChangeEvent(path: child.path, id: 16)])
+        let recovered = IncrementalIndexState.read(url)
+        XCTAssertEqual(recovered.roots.count, 2)
+        for checkpoint in recovered.roots.values {
+            XCTAssertEqual(checkpoint.pending, [""])
+            XCTAssertEqual(checkpoint.cursor, 16)
+        }
+    }
+
+    func testBatchResolvesRetargetedRootAliasAgain() throws {
+        let (base, folder, db, root) = try incrementalFixture()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        let alias = base.appendingPathComponent("alias")
+        let moved = base.appendingPathComponent("moved")
+        try fm.createDirectory(at: moved, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let url = db.url.appendingPathExtension("incremental.json")
+        var state = IncrementalIndexState()
+        state.roots[root.id] = .init(path: alias.path, cursor: 0, pending: [])
+        try state.write(url)
+        let service = IndexService(database: db, extractor: { _,_ in ExtractedContent() }, watchEvents: false)
+        defer { service.stop() }
+        service.setUserActive(true)
+        service.receiveEvents([FileChangeEvent(path: folder.appendingPathComponent("a").path, id: 1)])
+        try fm.removeItem(at: alias)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: moved)
+        service.receiveEvents([FileChangeEvent(path: folder.appendingPathComponent("old").path, id: 2),
+                               FileChangeEvent(path: moved.appendingPathComponent("b").path, id: 3)])
+        XCTAssertEqual(IncrementalIndexState.read(url).roots[root.id]?.pending, ["a", "b"])
+    }
+}

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2"><img src="https://img.shields.io/badge/release-v1.4.2-087e65" alt="Miji 1.4.2"></a>
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><img src="https://img.shields.io/badge/release-v1.4.3-087e65" alt="Miji 1.4.3"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-172f2a?logo=apple&logoColor=white" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-172f2a" alt="Apple Silicon arm64">
   <img src="https://img.shields.io/badge/processing-on--device-087e65" alt="Recognition, indexing and search run on your Mac">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2"><b>Download Miji ↗</b></a> &nbsp; · &nbsp;
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><b>Download Miji ↗</b></a> &nbsp; · &nbsp;
   <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
   <a href="#search-syntax">Search syntax</a> &nbsp; · &nbsp;
   <a href="README.md">简体中文</a>
@@ -71,7 +71,7 @@ Indexing starts at `/`, including accessible system folders, hidden files and Li
 
 **Apple Silicon · macOS 14 or later**
 
-1. [Download Miji 1.4.2](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2), unzip `Miji-1.4.2-macOS-arm64.zip`, and drag 觅迹.app into Applications.
+1. [Download Miji 1.4.3](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3), unzip `Miji-1.4.3-macOS-arm64.zip`, and drag 觅迹.app into Applications.
 2. **First launch**: Miji is ad-hoc signed and not yet notarized by Apple. If macOS cannot verify the developer, try opening the app once, then choose **Open Anyway** in System Settings → Privacy & Security. If it says the app “is damaged,” confirm the archive came from this repository's Releases, then run:
 
    ```sh
@@ -157,7 +157,23 @@ Up to 500 results are shown. Narrow them down by type, location or more keywords
 
 ## Performance and verification
 
-The 1.4.0 release passed 257 automated tests (2 skipped) and 52 end-to-end checks, covering external APFS volumes, offline indexes, and content search.
+### Incremental indexing in 1.4.3
+
+When you copy a folder, extract an archive, or update a project, Miji groups changes that share a directory. On one Apple Silicon Mac, the median time from receiving a batch of changes to finishing the index update fell by **52%** for 9,000 files in 3,000 directories.
+
+| Workload | 1.4.2 | 1.4.3 |
+| --- | ---: | ---: |
+| 9,000 files, from event receipt through database update | 1.37 s | **0.66 s** |
+| Merge 9,000 changes clustered in shared directories | 492.53 ms | **9.95 ms** |
+| Merge 9,000 changes across separate directories | 87.57 ms | **6.71 ms** |
+| Merge 4,121 mixed Chinese and ASCII paths | 42.93 ms | **6.61 ms** |
+| Receive and persist 64 out-of-order events across 55 indexed roots | 196.83 ms | **2.54 ms** |
+
+The first row covers six runs per version using temporary empty files on disk. All 10 fields compared across 12,001 records matched. The remaining rows measure individual steps separately. Timings exclude OS event delivery, text extraction, OCR, and displaying search results. See [methods and individual runs](docs/benchmarks/v1.4.3.md#english).
+
+This version passed 267 automated tests, with two opt-in tests skipped. It also passed 52 CLI end-to-end checks and 49 checks for filename and mixed-content indexing in the signed app.
+
+### Earlier measurements
 
 1.3.0 checks candidate coverage, ranking and latency on a fixed fictional dataset: 800 files and 24 tasks, including 6 held out. Relevance labels are provisional development labels, without user-validated real-world task judgments.
 
@@ -179,9 +195,9 @@ Success@5 means at least one directly relevant document appears in the first fiv
 
 See the [search quality and interface evaluation](docs/search-quality-review.md) for methods, reproduction steps and limitations (in Chinese).
 
-</details>
+The full 1.3.0 test run contained 231 tests: 228 passed, 2 skipped, and 1 existing isolated-extraction test failed. That test passed on its own, as did all 11 tests in the isolated-extraction suite; the original failure's cause remains unconfirmed. The standard Release after the fixes passed 52/52 end-to-end checks. See the [full report](docs/search-quality-review.md) for details and untested hands-on combinations.
 
-**Verification status**: the final full test run contained 231 tests: 228 passed, 2 skipped, and 1 existing isolated-extraction test failed. That test passed on its own, as did all 11 tests in the isolated-extraction suite; the original failure's cause remains unconfirmed. The standard Release after the fixes passed 52/52 end-to-end checks. See the [full report](docs/search-quality-review.md) for details and untested hands-on combinations.
+</details>
 
 The historical records below retain their original test conditions. They describe earlier index sizes and resource use, not new measurements of 1.3.0.
 
@@ -241,4 +257,4 @@ The name-matching core and pinyin tables come from [Oil Find](https://github.com
 
 Miji is open source under the [MIT License](LICENSE). `Vendor/OilFind` retains its [original MIT license](Vendor/OilFind/LICENSE), included in the app bundle.
 
-<p align="center"><b>Less folder digging. More time for what you opened your Mac to do.</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2">Download Miji ↗</a></p>
+<p align="center"><b>Less folder digging. More time for what you opened your Mac to do.</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3">Download Miji ↗</a></p>

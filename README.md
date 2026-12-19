@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2"><img src="https://img.shields.io/badge/release-v1.4.2-087e65" alt="觅迹 1.4.2"></a>
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><img src="https://img.shields.io/badge/release-v1.4.3-087e65" alt="觅迹 1.4.3"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-172f2a?logo=apple&logoColor=white" alt="macOS 14 或更新版本">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-172f2a" alt="Apple Silicon arm64">
   <img src="https://img.shields.io/badge/processing-on--device-087e65" alt="识别、索引与查询全部在本机完成">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2"><b>下载觅迹 ↗</b></a> &nbsp; · &nbsp;
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><b>下载觅迹 ↗</b></a> &nbsp; · &nbsp;
   <a href="#快速开始">快速开始</a> &nbsp; · &nbsp;
   <a href="#搜索语法">搜索语法</a> &nbsp; · &nbsp;
   <a href="README.en.md">English</a>
@@ -71,7 +71,7 @@
 
 **Apple Silicon · macOS 14 或更新版本**
 
-1. [下载觅迹 1.4.2](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2)，解压 `Miji-1.4.2-macOS-arm64.zip`，将「觅迹.app」拖入「应用程序」。
+1. [下载觅迹 1.4.3](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3)，解压 `Miji-1.4.3-macOS-arm64.zip`，将「觅迹.app」拖入「应用程序」。
 2. **首次打开**：应用使用 ad-hoc 签名，尚未经过 Apple 公证。若提示无法验证开发者，先尝试打开一次，再到「系统设置 → 隐私与安全性」点击「仍要打开」。若提示「已损坏」，确认安装包来自本仓库的 Releases 后，在终端执行：
 
    ```sh
@@ -157,7 +157,23 @@
 
 ## 性能与验证
 
-1.4.0 的发布验收通过了 257 项自动测试（2 项跳过）和 52 项端到端检查，覆盖外置 APFS 卷、离线索引与内容搜索。
+### 1.4.3 增量索引
+
+批量复制、解压或更新项目时，觅迹会把同一目录下的变更合并处理。在同一台 Apple Silicon Mac 上，3,000 个子目录里的 9,000 个文件从接收变更到索引写入完成，中位耗时缩短了 **52%**。
+
+| 工作负载 | 1.4.2 | 1.4.3 |
+| --- | ---: | ---: |
+| 9,000 个文件，从接收事件到写库完成 | 1.37 秒 | **0.66 秒** |
+| 合并 9,000 条集中变更 | 492.53 ms | **9.95 ms** |
+| 合并 9,000 条分散变更 | 87.57 ms | **6.71 ms** |
+| 合并 4,121 条中文与 ASCII 混合路径 | 42.93 ms | **6.61 ms** |
+| 55 个索引根，接收并保存 64 条乱序事件 | 196.83 ms | **2.54 ms** |
+
+第一行用磁盘上的临时空文件测试，每版 6 轮。两版生成的 12,001 条记录逐行核对了 10 个字段，全部一致。其余行单独测量处理步骤。计时不含系统投递事件、正文提取、OCR 或显示搜索结果。详见[测量方法与逐轮数据](docs/benchmarks/v1.4.3.md)。
+
+本版通过 267 项自动测试，另有 2 项按需启用的测试跳过。CLI 端到端检查通过 52 项，签名应用的文件名和混合内容检查通过 49 项。
+
+### 历史版本测量
 
 1.3.0 在固定的虚构资料集上检查候选覆盖、排序与耗时：800 份文件、24 条任务，其中 6 条留出。标签由开发评测暂定，尚无用户确认的真实任务标注。
 
@@ -179,9 +195,9 @@ Success@5 表示前五项中出现至少一份直接满足任务的资料。固�
 
 完整方法、复现入口与限制见[搜索质量与前端体验评估](docs/search-quality-review.md)。
 
-</details>
+**1.3.0 历史验收**中，全量运行共 231 项，228 通过、2 跳过、1 项既有隔离提取测试失败；该项单独复查及隔离提取整套 11 项均通过，原失败根因仍未确认。修后标准 Release 的端到端检查为 52/52 通过。详情及尚未覆盖的实机组合见[完整报告](docs/search-quality-review.md)。
 
-**验证状态**：最终全量运行共 231 项，228 通过、2 跳过、1 项既有隔离提取测试失败；该项单独复查及隔离提取整套 11 项均通过，原失败根因仍未确认。修后标准 Release 的端到端检查为 52/52 通过。详情及尚未覆盖的实机组合见[完整报告](docs/search-quality-review.md)。
+</details>
 
 下面保留历史版本测量条件，供理解早期索引规模与资源占用；它们不是 1.3.0 的重新测量。
 
@@ -241,4 +257,4 @@ python3 scripts/e2e-check.py --cli .build/release/miji-cli   # 端到端检查
 
 觅迹以 [MIT License](LICENSE) 开源；`Vendor/OilFind` 保留[原 MIT 许可证](Vendor/OilFind/LICENSE)，随应用一同分发。
 
-<p align="center"><b>少翻几个文件夹，多留一点时间给正在做的事。</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.2">下载觅迹 ↗</a></p>
+<p align="center"><b>少翻几个文件夹，多留一点时间给正在做的事。</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3">下载觅迹 ↗</a></p>

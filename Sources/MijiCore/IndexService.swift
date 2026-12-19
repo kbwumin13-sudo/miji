@@ -232,30 +232,43 @@ public final class IndexService: @unchecked Sendable {
     /// Called by the watcher, and exposed internally for deterministic fixtures.
     /// Event IDs are checkpointed only together with their durable dirty scopes.
     func receiveEvents(_ events: [FileChangeEvent]) {
+        guard !events.isEmpty else { return }
+        let highWater = events.lazy.map(\.id).max() ?? 0
+        // A dropped stream can refer to any watched root, regardless of ID.
+        let recovery = events.contains(where: \.requiresFullScan)
+        let changes = recovery ? [] : events.filter { !$0.historyDone }
+
+        // Symlink resolution can hit the disk. Resolve each event once and
+        // keep the root mapping local so retargeted aliases work next batch.
+        let filter = IndexPathFilter(ignoredPaths: ignoredPaths)
+        let resolved = changes.compactMap { event -> (id: UInt64, path: String)? in
+            let path = IndexPathFilter.canonicalPath(event.path)
+            return filter.ignores(canonical: path) ? nil : (event.id, path)
+        }
+        let paths = locked { state.roots.mapValues(\.path) }
+        let roots = resolved.isEmpty ? [:] : paths.mapValues(IndexPathFilter.canonicalPath)
         do {
             try locked {
-                let filter=IndexPathFilter(ignoredPaths:ignoredPaths)
-                // FSEvents may coalesce/reorder IDs within one callback. Test
-                // against the checkpoint from before this batch, not an ID
-                // advanced by another path in the same callback.
-                let cursors=state.roots.mapValues(\.cursor)
-                var scopes:[String:[String]]=[:]
-                for event in events {
-                    for (id,checkpoint) in state.roots {
-                        if event.id > 0 && event.id <= (cursors[id] ?? 0) && !event.requiresFullScan { continue }
-                        if event.requiresFullScan {
-                            // A dropped stream may not identify the affected
-                            // subtree. Conservatively reconcile all stream roots.
-                            scopes[id,default:[]].append("")
-                        } else if !event.historyDone, !filter.ignores(event.path),
-                                  let relative=IndexRelativePath.from(event.path,root:checkpoint.path) {
-                            scopes[id,default:[]].append(IndexRelativePath.packageScope(relative))
-                        }
-                        // RootChanged can carry ID 0; never move a cursor back.
-                        state.roots[id]?.cursor=max(checkpoint.cursor,event.id)
+                guard !stopped else { return }
+                for (id, checkpoint) in state.roots {
+                    if highWater > checkpoint.cursor { state.roots[id]?.cursor = highWater }
+                    if recovery {
+                        state.enqueue([""], rootID: id)
+                        continue
                     }
+                    guard !resolved.isEmpty else { continue }
+                    // Refresh may have moved or added a root during resolution.
+                    let base = (paths[id] == checkpoint.path ? roots[id] : nil)
+                        ?? IndexPathFilter.canonicalPath(checkpoint.path)
+                    // Repeated and reordered IDs compare to the pre-batch cursor.
+                    let scopes = resolved.compactMap { event -> String? in
+                        guard event.id == 0 || event.id > checkpoint.cursor,
+                              let relative = IndexRelativePath.from(canonical: event.path, canonicalRoot: base)
+                        else { return nil }
+                        return IndexRelativePath.packageScope(relative)
+                    }
+                    if !scopes.isEmpty { state.enqueue(scopes, rootID: id) }
                 }
-                for (id,paths) in scopes {state.enqueue(paths,rootID:id)}
                 try persistState()
             }
         } catch { emit("增量状态无法保存",error.localizedDescription);return }

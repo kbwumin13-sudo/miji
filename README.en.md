@@ -225,7 +225,7 @@ SwiftUI / AppKit provide the native interface, Apple Vision recognizes images, a
 | `MijiApp` | Search panel, menu bar, hotkey, settings, file previews and Quick Look |
 | `MijiCore` | Scanning, FSEvents, SQLite / FTS5, extraction, content-evidence ranking and shared result merging |
 | `CContentIndex` | `miji_grams` tokenizer: 1–3 character grams recall candidates, then verify against the original text |
-| `OilFindCore` / `COilFind` | Oil Find's MIT name core and pinyin tables, extended with compact name columns and binary snapshots |
+| `NameSearchEngine` | Filename and pinyin matching with compact name columns and binary snapshots for faster index loading |
 | `MijiCLI` | CLI and bundled single-file extraction helper `miji-extract` |
 
 The index lives in `~/Library/Application Support/Miji/`, with directory access restricted to your user account. Image recognition, document text and external-drive processing can each be disabled; indexed content is retained.
@@ -251,10 +251,8 @@ Packages are written to `output/`. Source may contain unreleased changes; use Re
 
 Missing a file, seeing a preview issue, or have an idea? [Open an issue](https://github.com/kbwumin13-sudo/miji/issues) with your macOS version, Miji version and steps to reproduce. Remove private information from sample files first.
 
-## Credits and license
+## License
 
-The name-matching core and pinyin tables come from [Oil Find](https://github.com/oil-oil/oil-find) v1.6.2 (MIT, Copyright © 2026 Lin Zhihuang). See [UPSTREAM.md](Vendor/OilFind/UPSTREAM.md) for the pinned commit and local changes. The panel's interaction design draws on Oil Find and macOS Spotlight.
-
-Miji is open source under the [MIT License](LICENSE). `Vendor/OilFind` retains its [original MIT license](Vendor/OilFind/LICENSE), included in the app bundle.
+Miji is available under the [MIT License](LICENSE).
 
 <p align="center"><b>Less folder digging. More time for what you opened your Mac to do.</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3">Download Miji ↗</a></p>

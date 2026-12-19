@@ -225,7 +225,7 @@ SwiftUI / AppKit 提供原生界面，Apple Vision 识别图片，SQLite 保存�
 | `MijiApp` | 浮窗、菜单栏、全局快捷键、设置、文件预览与 Quick Look |
 | `MijiCore` | 扫描、FSEvents、SQLite / FTS5、内容提取、正文证据排序与共享结果合并 |
 | `CContentIndex` | `miji_grams` 分词器，用 1–3 字符 gram 召回候选，再按原文字面验证 |
-| `OilFindCore` / `COilFind` | Oil Find 的 MIT 名称核心与拼音表；觅迹增加紧凑名称列与二进制快照 |
+| `NameSearchEngine` | 文件名与拼音匹配，使用紧凑名称列和二进制快照加速索引加载 |
 | `MijiCLI` | 命令行工具；打包后也用作单文件提取 helper `miji-extract` |
 
 索引位于 `~/Library/Application Support/Miji/`，目录仅允许当前用户读写。图片识别、文档全文与外置盘处理可分别关闭，已索引内容保留。
@@ -251,10 +251,8 @@ python3 scripts/e2e-check.py --cli .build/release/miji-cli   # 端到端检查
 
 遇到搜不到的文件、预览问题，或有想要的功能，欢迎[提一个 Issue](https://github.com/kbwumin13-sudo/miji/issues)。附上 macOS 版本、觅迹版本和复现步骤即可；示例文件请先去掉私人信息。
 
-## 致谢与许可
+## 许可
 
-名称匹配核心与拼音表来自 [Oil Find](https://github.com/oil-oil/oil-find) v1.6.2（MIT，Copyright © 2026 Lin Zhihuang），固定 commit 与本地改动见 [UPSTREAM.md](Vendor/OilFind/UPSTREAM.md)。浮窗交互参考了 Oil Find 与 macOS 聚焦搜索。
-
-觅迹以 [MIT License](LICENSE) 开源；`Vendor/OilFind` 保留[原 MIT 许可证](Vendor/OilFind/LICENSE)，随应用一同分发。
+觅迹采用 [MIT 许可证](LICENSE) 开源。
 
 <p align="center"><b>少翻几个文件夹，多留一点时间给正在做的事。</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3">下载觅迹 ↗</a></p>

@@ -18,9 +18,23 @@ public struct IndexingPreferences: Codable, Equatable, Sendable {
     public var retainOffline = true
     public var includeHidden = true
     public var excludeDevelopmentCaches = false
+    public var smartContentFiltering = true
     public var autoAddExternal = true
     public var ignoredExternalVolumes: [String] = []
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        images = try values.decodeIfPresent(Bool.self, forKey: .images) ?? true
+        documents = try values.decodeIfPresent(Bool.self, forKey: .documents) ?? true
+        externalImages = try values.decodeIfPresent(Bool.self, forKey: .externalImages) ?? true
+        externalDocuments = try values.decodeIfPresent(Bool.self, forKey: .externalDocuments) ?? true
+        retainOffline = try values.decodeIfPresent(Bool.self, forKey: .retainOffline) ?? true
+        includeHidden = try values.decodeIfPresent(Bool.self, forKey: .includeHidden) ?? true
+        excludeDevelopmentCaches = try values.decodeIfPresent(Bool.self, forKey: .excludeDevelopmentCaches) ?? false
+        smartContentFiltering = try values.decodeIfPresent(Bool.self, forKey: .smartContentFiltering) ?? true
+        autoAddExternal = try values.decodeIfPresent(Bool.self, forKey: .autoAddExternal) ?? true
+        ignoredExternalVolumes = try values.decodeIfPresent([String].self, forKey: .ignoredExternalVolumes) ?? []
+    }
 }
 
 public final class IndexService: @unchecked Sendable {
@@ -55,6 +69,8 @@ public final class IndexService: @unchecked Sendable {
     private let ignoredPaths: [String]
     private var nextScanAfter = Date.distantPast
     private let rescanInterval: TimeInterval = 10
+    private var lastMaintenance: TimeInterval = -.infinity
+    private let maintenanceInterval: TimeInterval = 600
     private let extractor: (URL, @escaping () -> Bool) throws -> ExtractedContent
     // Accessed only by the single heavy worker.
     private let extractionReuse: ExtractionReuse?
@@ -138,7 +154,9 @@ public final class IndexService: @unchecked Sendable {
     private func locked<T>(_ block: () throws -> T) rethrows -> T { lock.lock(); defer { lock.unlock() }; return try block() }
     public func configure(_ preferences: IndexingPreferences) {
         let rescan=locked { () -> Bool in
-            let changed=self.preferences.includeHidden != preferences.includeHidden || self.preferences.excludeDevelopmentCaches != preferences.excludeDevelopmentCaches
+            let changed=self.preferences.includeHidden != preferences.includeHidden
+                || self.preferences.excludeDevelopmentCaches != preferences.excludeDevelopmentCaches
+                || self.preferences.smartContentFiltering != preferences.smartContentFiltering
             if self.preferences != preferences { contentEpoch &+= 1 }
             self.preferences=preferences
             rootsNeedRefresh=true
@@ -373,7 +391,7 @@ public final class IndexService: @unchecked Sendable {
     }
 
     private func options(_ preferences: IndexingPreferences) -> ScanOptions {
-        ScanOptions(includeHidden:preferences.includeHidden,excludeDevelopmentCaches:preferences.excludeDevelopmentCaches)
+        ScanOptions(includeHidden:preferences.includeHidden,excludeDevelopmentCaches:preferences.excludeDevelopmentCaches,smartContentFiltering:preferences.smartContentFiltering)
     }
 
     private func exactScope(_ path: String, root: IndexedRoot) -> Bool {
@@ -561,6 +579,11 @@ public final class IndexService: @unchecked Sendable {
                 freshContent.removeValue(forKey:key)
                 continue
             }
+            if !ContentIndexPolicy.shouldExtractContent(rootPath:root.path,relativePath:file.relativePath,name:file.name,fileExtension:file.fileExtension,kind:file.kind,size:file.size,smartFiltering:preferences.smartContentFiltering) {
+                try database.skipPendingContent(file:file)
+                freshContent.removeValue(forKey:key)
+                continue
+            }
             if Self.isHeavy(file) == (lane == .heavy), contentAllowed(file.kind,root:root,preferences:preferences) {
                 fresh=(root,file)
                 break
@@ -581,9 +604,12 @@ public final class IndexService: @unchecked Sendable {
                 var after:Int64=0
                 while true {
                     let pending=try database.pendingFiles(rootID:root.id,limit:32,kind:kind,heavy:lane == .heavy,afterID:after)
-                    if let row=pending.first(where:{freshContent[ContentPath(rootID:root.id,path:$0.relativePath)] == nil}) {
-                        freshRuns[lane]=0
-                        return (root,row)
+                    for row in pending where freshContent[ContentPath(rootID:root.id,path:row.relativePath)] == nil {
+                        if ContentIndexPolicy.shouldExtractContent(rootPath:root.path,relativePath:row.relativePath,name:row.name,fileExtension:row.fileExtension,kind:row.kind,size:row.size,smartFiltering:preferences.smartContentFiltering) {
+                            freshRuns[lane]=0
+                            return (root,row)
+                        }
+                        try database.skipPendingContent(file:row)
                     }
                     guard let last=pending.last, pending.count == 32 else {break}
                     after=last.id
@@ -766,11 +792,18 @@ public final class IndexService: @unchecked Sendable {
             try launchContent(preferences:prefs,epoch:epoch)
             if more || !claims.isEmpty || freshContent.values.contains(where:{$0.ready > ProcessInfo.processInfo.systemUptime}) {
                 idlePublished=false
-            } else if !idlePublished && !yielding {
-                idlePublished=true
-                IndexBenchmarkTrace.active?.idle(database:database)
-                emit("索引已更新","新增或修改文件后会自动更新")
-                onChange?()
+            } else if !yielding {
+                let uptime = ProcessInfo.processInfo.systemUptime
+                if uptime - lastMaintenance >= maintenanceInterval {
+                    lastMaintenance = uptime
+                    _ = try? database.performIdleMaintenance()
+                }
+                if !idlePublished {
+                    idlePublished=true
+                    IndexBenchmarkTrace.active?.idle(database:database)
+                    emit("索引已更新","新增或修改文件后会自动更新")
+                    onChange?()
+                }
             }
         } catch {
             locked { rootsNeedRefresh=true }

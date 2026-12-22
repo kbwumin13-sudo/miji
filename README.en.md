@@ -65,7 +65,7 @@ Press `⌘0` to return to all search. The window follows the system's light or d
 | **Pick up where you left off** | Incremental scans follow changed paths. Restarts restore the name cache and replay file events. |
 | **Your files stay on your Mac** | No uploads or telemetry. OCR uses the built-in Apple Vision framework; indexing and search are local. |
 
-Indexing starts at `/`, including accessible system folders, hidden files and Library. App bundles and document packages count as single items. Cloud placeholders are indexed by name without triggering downloads. Manage recognition categories and indexed locations in Settings; removing a location does not delete the original files.
+Filename indexing starts at `/`, covering accessible system folders, hidden files and Library, with app bundles and document packages counted as single items. Content extraction and image OCR automatically skip system trees, dependency/build caches, hidden home tool folders and high-entropy machine logs (such as `.jsonl`, `.log`, minified bundles and oversized structured data) while keeping full-disk filename search, personal documents, iCloud Drive, external volumes and image OCR intact. Cloud placeholders are indexed by name without triggering downloads. Manage recognition categories and indexed locations in Settings; removing a location does not delete the original files.
 
 ## Quick start
 
@@ -157,6 +157,23 @@ Up to 500 results are shown. Narrow them down by type, location or more keywords
 
 ## Performance and verification
 
+### Index size and space reclamation (2026-12-23)
+
+When watching `/`, earlier builds extracted text and built 1–3 gram FTS entries for system trees, dependency caches (`node_modules`, `site-packages`, Go module caches), hidden tool folders and AI session logs (`.jsonl` and tool dumps), while freed pages from churned files were never returned to disk. Miji now decouples filename indexing from content/OCR extraction: full-disk filenames remain searchable while noise directories and high-entropy machine files skip body extraction. New and compacted databases enable `auto_vacuum=INCREMENTAL`, run bounded idle-time page reclamation and FTS5 segment merges, include `miji-cli compact` for lossless compaction of existing catalogs, and ignore transient mounted `.dmg` installer images when auto-adding external volumes.
+
+Measured with `miji-cli compact` on a real full-disk production catalog on Apple Silicon (2,836,505 files across `/` and `/Volumes/MacData`):
+
+| Metric | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `index.sqlite` total size | 24.44 GiB | **2.92 GiB** | **-88.1% (-21.53 GiB)** |
+| `content_fts_data` (FTS5 inverted index) | 12.85 GiB | **280.08 MiB** | **-97.9%** |
+| `content_blobs` (compressed text / OCR) | 5.35 GiB | **480.93 MiB** | **-91.2%** |
+| `freelist` (unreclaimed dead pages) | 3.81 GiB | **0 MiB** | Incremental auto-vacuum enabled |
+| Filename catalog rows | 2,836,505 | **2,836,505** | 100% preserved |
+| Eligible document text & image OCR | — | **110,537 files (91,936 unique blobs)** | Preserved without re-extraction |
+
+The compacted catalog passed FTS5 `optimize` and `integrity-check`, `PRAGMA quick_check`, foreign-key checks, and live search verification across Chinese document text, image OCR/labels and filename lookups for content-skipped logs. Actual savings depend on how much system documentation, dependency cache and log churn exists on disk; smart filtering is enabled by default and can be toggled via `smartContentFiltering`.
+
 ### Incremental indexing in 1.4.3
 
 When you copy a folder, extract an archive, or update a project, Miji groups changes that share a directory. On one Apple Silicon Mac, the median time from receiving a batch of changes to finishing the index update fell by **52%** for 9,000 files in 3,000 directories.
@@ -223,10 +240,10 @@ SwiftUI / AppKit provide the native interface, Apple Vision recognizes images, a
 | Module | Responsibility |
 | --- | --- |
 | `MijiApp` | Search panel, menu bar, hotkey, settings, file previews and Quick Look |
-| `MijiCore` | Scanning, FSEvents, SQLite / FTS5, extraction, content-evidence ranking and shared result merging |
+| `MijiCore` | Scanning, FSEvents, SQLite / FTS5, smart content filtering, idle incremental maintenance & compaction, extraction, content-evidence ranking and shared result merging |
 | `CContentIndex` | `miji_grams` tokenizer: 1–3 character grams recall candidates, then verify against the original text |
 | `NameSearchEngine` | Filename and pinyin matching with compact name columns and binary snapshots for faster index loading |
-| `MijiCLI` | CLI and bundled single-file extraction helper `miji-extract` |
+| `MijiCLI` | CLI (including lossless `compact`) and bundled single-file extraction helper `miji-extract` |
 
 The index lives in `~/Library/Application Support/Miji/`, with directory access restricted to your user account. Image recognition, document text and external-drive processing can each be disabled; indexed content is retained.
 

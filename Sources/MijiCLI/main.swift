@@ -67,6 +67,16 @@ do {
         try SearchDatabase.migrateLegacy(from:URL(fileURLWithPath:source),to:URL(fileURLWithPath:destination)) { value in
             if let data=try? JSONEncoder().encode(value) { FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10])) }
         }
+    } else if command == "compact" {
+        guard let source=option("--source"),let destination=option("--destination") else { throw NSError(domain:"MijiCLI",code:1,userInfo:[NSLocalizedDescriptionKey:"缺少 --source / --destination"]) }
+        let options = IndexCompactionOptions(
+            smartContentFiltering: !args.contains("--keep-all-content"),
+            pruneTinyOfflineExternalRoots: !args.contains("--keep-offline-roots")
+        )
+        let result = try SearchDatabase.compact(from:URL(fileURLWithPath:source),to:URL(fileURLWithPath:destination),options:options) { value in
+            if let data=try? JSONEncoder().encode(value) { FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10])) }
+        }
+        try emit(try encoded(result))
     } else if command == "extract" {
         guard let path=option("--file") else {throw NSError(domain:"MijiCLI",code:1,userInfo:[NSLocalizedDescriptionKey:"缺少 --file"])}
         let result=try ContentExtractor.extract(url:URL(fileURLWithPath:path))
@@ -116,6 +126,7 @@ do {
           miji-cli quality-index --database FILE --manifest FILE [--order forward|reverse|random]
           miji-cli quality-search --database FILE --query TEXT [--scope content|all|name] [--trace]
           miji-cli migrate --source OLD_INDEX --destination NEW_INDEX
+          miji-cli compact --source OLD_INDEX --destination NEW_INDEX [--keep-all-content] [--keep-offline-roots]
           miji-cli benchmark --database FILE [--immutable] [--rounds 20] [--queries '数学|README']
           miji-cli benchmark-content --database FILE [--rounds 3] [--timeout 10] [--queries '数学|OCR']
           miji-cli index --database FILE --root DIRECTORY [--names-only]

@@ -18,6 +18,7 @@ public struct IndexingPreferences: Codable, Equatable, Sendable {
     public var retainOffline = true
     public var includeHidden = true
     public var excludeDevelopmentCaches = false
+    public var contentFolders: [String: [String]] = [:]
     public var smartContentFiltering = true
     public var autoAddExternal = true
     public var ignoredExternalVolumes: [String] = []
@@ -31,6 +32,7 @@ public struct IndexingPreferences: Codable, Equatable, Sendable {
         retainOffline = try values.decodeIfPresent(Bool.self, forKey: .retainOffline) ?? true
         includeHidden = try values.decodeIfPresent(Bool.self, forKey: .includeHidden) ?? true
         excludeDevelopmentCaches = try values.decodeIfPresent(Bool.self, forKey: .excludeDevelopmentCaches) ?? false
+        contentFolders = try values.decodeIfPresent([String:[String]].self, forKey:.contentFolders) ?? [:]
         smartContentFiltering = try values.decodeIfPresent(Bool.self, forKey: .smartContentFiltering) ?? true
         autoAddExternal = try values.decodeIfPresent(Bool.self, forKey: .autoAddExternal) ?? true
         ignoredExternalVolumes = try values.decodeIfPresent([String].self, forKey: .ignoredExternalVolumes) ?? []
@@ -154,6 +156,11 @@ public final class IndexService: @unchecked Sendable {
     private func locked<T>(_ block: () throws -> T) rethrows -> T { lock.lock(); defer { lock.unlock() }; return try block() }
     public func configure(_ preferences: IndexingPreferences) {
         let rescan=locked { () -> Bool in
+            let old = self.preferences.contentFolders
+            for (root, folders) in preferences.contentFolders where old[root] != folders {
+                let added = folders.filter { !(old[root] ?? []).contains($0) }
+                if !added.isEmpty { state.enqueue(added, rootID:root) }
+            }
             let changed=self.preferences.includeHidden != preferences.includeHidden
                 || self.preferences.excludeDevelopmentCaches != preferences.excludeDevelopmentCaches
                 || self.preferences.smartContentFiltering != preferences.smartContentFiltering
@@ -391,7 +398,9 @@ public final class IndexService: @unchecked Sendable {
     }
 
     private func options(_ preferences: IndexingPreferences) -> ScanOptions {
-        ScanOptions(includeHidden:preferences.includeHidden,excludeDevelopmentCaches:preferences.excludeDevelopmentCaches,smartContentFiltering:preferences.smartContentFiltering)
+        var result = ScanOptions(includeHidden:preferences.includeHidden,excludeDevelopmentCaches:preferences.excludeDevelopmentCaches,smartContentFiltering:preferences.smartContentFiltering)
+        result.contentFolders = preferences.contentFolders
+        return result
     }
 
     private func exactScope(_ path: String, root: IndexedRoot) -> Bool {
@@ -579,7 +588,7 @@ public final class IndexService: @unchecked Sendable {
                 freshContent.removeValue(forKey:key)
                 continue
             }
-            if !ContentIndexPolicy.shouldExtractContent(rootPath:root.path,relativePath:file.relativePath,name:file.name,fileExtension:file.fileExtension,kind:file.kind,size:file.size,smartFiltering:preferences.smartContentFiltering) {
+            if !ContentIndexPolicy.shouldExtractContent(rootPath:root.path,relativePath:file.relativePath,name:file.name,fileExtension:file.fileExtension,kind:file.kind,size:file.size,smartFiltering:preferences.smartContentFiltering,includedFolders:preferences.contentFolders[root.id]) {
                 try database.skipPendingContent(file:file)
                 freshContent.removeValue(forKey:key)
                 continue
@@ -605,7 +614,7 @@ public final class IndexService: @unchecked Sendable {
                 while true {
                     let pending=try database.pendingFiles(rootID:root.id,limit:32,kind:kind,heavy:lane == .heavy,afterID:after)
                     for row in pending where freshContent[ContentPath(rootID:root.id,path:row.relativePath)] == nil {
-                        if ContentIndexPolicy.shouldExtractContent(rootPath:root.path,relativePath:row.relativePath,name:row.name,fileExtension:row.fileExtension,kind:row.kind,size:row.size,smartFiltering:preferences.smartContentFiltering) {
+                        if ContentIndexPolicy.shouldExtractContent(rootPath:root.path,relativePath:row.relativePath,name:row.name,fileExtension:row.fileExtension,kind:row.kind,size:row.size,smartFiltering:preferences.smartContentFiltering,includedFolders:preferences.contentFolders[root.id]) {
                             freshRuns[lane]=0
                             return (root,row)
                         }
@@ -703,7 +712,7 @@ public final class IndexService: @unchecked Sendable {
             let content=try extractor(url,{ self.claimCancelled(claim) })
             guard !claimCancelled(claim) else {return (.interrupted,nil)}
             guard observe(url) == before, try FileSignature.read(url).matches(claim.file) else {return (.changed,before)}
-            let raw=try JSONEncoder().encode(content)
+            let raw=try ContentCodec.encode(content)
             if let key, content.warning == nil {reuse?.save(raw,for:key)}
             return (.done(raw),before)
         } catch {

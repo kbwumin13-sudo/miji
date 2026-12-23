@@ -116,7 +116,8 @@ final class IndexServiceTests:XCTestCase {
         let finished=expectation(description:"恢复后扫描和正文完成")
         service.onProgress = { [weak service] progress in
             stateLock.lock()
-            let pauseNow = !paused && progress.phase == "正在建立文件目录" && progress.processed == 300
+            // A deadline can flush fewer than 300 entries. Interrupt the first real commit.
+            let pauseNow = !paused && progress.phase == "正在建立文件目录" && progress.processed > 0 && progress.processed <= 300
             if pauseNow {paused=true}
             stateLock.unlock()
             if pauseNow {service?.setPaused(true);partial.fulfill()}
@@ -526,14 +527,23 @@ final class IndexServiceTests:XCTestCase {
             let pending=FileRecord(rootID:root.id,relativePath:"pending.png",name:"pending.png",fileExtension:"png",kind:.image,size:signature.size,modified:signature.modified,inode:signature.inode)
             let historical=FileRecord(rootID:root.id,relativePath:"unseen.bin",name:"unseen.bin",fileExtension:"bin",kind:.other,size:0,modified:0,contentState:"skipped")
             try db.upsertFiles([pending,historical],generation:1)
+            // The tiny directory can finish before the extraction queue is scheduled.
+            // Synchronize the interruption with the first scan slice, before pruning.
+            let interrupted = DispatchSemaphore(value:0)
             var interrupt:(()->Void)?
             let entered=expectation(description:"\(mode) 在内容提取内中断")
             let service=IndexService(database:db,extractor:{_,cancelled in
                 interrupt?()
+                interrupted.signal()
                 XCTAssertTrue(cancelled(),"\(mode) 应传播到提取器的取消闭包")
                 entered.fulfill()
                 return ExtractedContent(text:"cancelledcontent")
             })
+            service.onProgress = { progress in
+                if progress.phase == "正在建立文件目录" && progress.processed == 0 {
+                    _ = interrupted.wait(timeout:.now()+2)
+                }
+            }
             interrupt = { [weak service] in
                 switch mode {
                 case "pause": service?.setPaused(true)

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><img src="https://img.shields.io/badge/release-v1.4.3-087e65" alt="Miji 1.4.3"></a>
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0"><img src="https://img.shields.io/badge/release-v1.5.0-087e65" alt="Miji 1.5.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-172f2a?logo=apple&logoColor=white" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-172f2a" alt="Apple Silicon arm64">
   <img src="https://img.shields.io/badge/processing-on--device-087e65" alt="Recognition, indexing and search run on your Mac">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><b>Download Miji ↗</b></a> &nbsp; · &nbsp;
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0"><b>Download Miji ↗</b></a> &nbsp; · &nbsp;
   <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
   <a href="#search-syntax">Search syntax</a> &nbsp; · &nbsp;
   <a href="README.md">简体中文</a>
@@ -71,7 +71,7 @@ Filename indexing starts at `/`, covering accessible system folders, hidden file
 
 **Apple Silicon · macOS 14 or later**
 
-1. [Download Miji 1.4.3](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3), unzip `Miji-1.4.3-macOS-arm64.zip`, and drag 觅迹.app into Applications.
+1. [Download Miji 1.5.0](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0), unzip `Miji-1.5.0-macOS-arm64.zip`, and drag 觅迹.app into Applications.
 2. **First launch**: Miji is ad-hoc signed and not yet notarized by Apple. If macOS cannot verify the developer, try opening the app once, then choose **Open Anyway** in System Settings → Privacy & Security. If it says the app “is damaged,” confirm the archive came from this repository's Releases, then run:
 
    ```sh
@@ -132,6 +132,14 @@ Start with a keyword. Add a filter when you need one.
 
 Up to 500 results are shown. Narrow them down by type, location or more keywords.
 
+### Automatic lookup and filters in 1.5.0
+
+Type a phrase as usual. After a short pause, sparse or limited searches can also check local text files without indexed content across enabled, connected locations. Matches join the current list automatically. Changing the query or closing the panel cancels the work. Name-only mode skips this step. Each pass checks up to 128 files, 32 MiB of text input or 16,384 candidates with a two-second scheduling budget. It does not persist temporary text, run OCR or fetch cloud placeholders. With many candidates, Miji prioritizes recent documents and may check only the first 64 KiB of large files.
+
+Use Filters or More to restrict modification date, size or folder, save common searches and collapse results sharing an indexed body. Right-click a result to scope the search to its parent or check indexing. Settings can inspect a dropped file, retry extraction and opt specific subfolders into broader content indexing. This last option can increase storage.
+
+The current compact command preserves existing content and offline catalogs by default. The historical figures below included filtering. Only explicit --strip-filtered-content or --prune-small-offline-roots options discard content or small offline external catalogs from the new copy. Small catalogs can belong to real drives.
+
 ## Supported content
 
 | Content | Search coverage |
@@ -161,7 +169,7 @@ Up to 500 results are shown. Narrow them down by type, location or more keywords
 
 When watching `/`, earlier builds extracted text and built 1–3 gram FTS entries for system trees, dependency caches (`node_modules`, `site-packages`, Go module caches), hidden tool folders and AI session logs (`.jsonl` and tool dumps), while freed pages from churned files were never returned to disk. Miji now decouples filename indexing from content/OCR extraction: full-disk filenames remain searchable while noise directories and high-entropy machine files skip body extraction. New and compacted databases enable `auto_vacuum=INCREMENTAL`, run bounded idle-time page reclamation and FTS5 segment merges, include `miji-cli compact` for lossless compaction of existing catalogs, and ignore transient mounted `.dmg` installer images when auto-adding external volumes.
 
-Measured with `miji-cli compact` on a real full-disk production catalog on Apple Silicon (2,836,505 files across `/` and `/Volumes/MacData`):
+Historical measurement with content filtering and compaction enabled on a real full-disk catalog on Apple Silicon (2,836,505 files across `/` and `/Volumes/MacData`):
 
 | Metric | Before | After | Change |
 | --- | ---: | ---: | ---: |
@@ -172,7 +180,11 @@ Measured with `miji-cli compact` on a real full-disk production catalog on Apple
 | Filename catalog rows | 2,836,505 | **2,836,505** | 100% preserved |
 | Eligible document text & image OCR | — | **110,537 files (91,936 unique blobs)** | Preserved without re-extraction |
 
-The compacted catalog passed FTS5 `optimize` and `integrity-check`, `PRAGMA quick_check`, foreign-key checks, and live search verification across Chinese document text, image OCR/labels and filename lookups for content-skipped logs. Actual savings depend on how much system documentation, dependency cache and log churn exists on disk; smart filtering is enabled by default and can be toggled via `smartContentFiltering`.
+The compacted catalog passed FTS5 `optimize` and `integrity-check`, `PRAGMA quick_check`, foreign-key checks, and live search verification across Chinese document text, image OCR/labels and filename lookups for content-skipped logs. Actual savings depend on how much system documentation, dependency cache and log churn exists on disk; automatic filtering remains enabled by default.
+
+### Search performance in 1.5.0
+
+Across 168 synthetic tasks per build, P95 time to stable top-ten results and snippets fell from 148.28 to 125.73 ms. P95 time to the first relevant result changed from 39.95 to 40.80 ms. Result order and top-ten snippets were identical. Timings stop at model publication and exclude rendering. See [method and limits](docs/benchmarks/v1.5.0.md#english).
 
 ### Incremental indexing in 1.4.3
 
@@ -272,4 +284,4 @@ Missing a file, seeing a preview issue, or have an idea? [Open an issue](https:/
 
 Miji is available under the [MIT License](LICENSE).
 
-<p align="center"><b>Less folder digging. More time for what you opened your Mac to do.</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3">Download Miji ↗</a></p>
+<p align="center"><b>Less folder digging. More time for what you opened your Mac to do.</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0">Download Miji ↗</a></p>

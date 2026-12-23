@@ -50,11 +50,12 @@ struct SettingsView:View {
                     Toggle("提取文档全文（包括扫描 PDF）",isOn:preference(\.documents))
                     Text("扫描目录时同步分批识别图片和文档。关闭提取会保留已有结果。").font(.caption).foregroundStyle(.secondary)
                 }
+                CoverageSettings(model:model)
                 Section("外置磁盘") {
                     Toggle("自动加入接入的外置磁盘",isOn:preference(\.autoAddExternal))
                     Toggle("处理外置盘上的图片",isOn:preference(\.externalImages))
                     Toggle("处理外置盘上的文档",isOn:preference(\.externalDocuments))
-                    Toggle("搜索已断开磁盘的文件与内容",isOn:preference(\.retainOffline))
+                    Toggle("搜索已断开磁盘的文件与内容",isOn:preference(\.retainOffline)).onChange(of:model.preferences.retainOffline) { model.onlineOverride = nil }
                     Text("未连接的文件仍能找到；打开原文件时需要重新连接磁盘。").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("扫描范围") {
@@ -71,9 +72,9 @@ struct SettingsView:View {
                     LabeledContent("已提取内容",value:model.statistics.indexedContent.formatted())
                     LabeledContent("待提取",value:model.statistics.pending.formatted())
                     LabeledContent("提取异常",value:model.statistics.errors.formatted())
-                    HStack {Button(model.paused ? "继续建立索引" : "暂停建立索引") {model.togglePause()};Spacer();Button("重新提取内容") {model.retryContent()}}
+                    HStack {Button(model.paused ? "继续建立索引" : "暂停建立索引") {model.togglePause()};Spacer();Button("重试在线位置的失败项") {model.retryContent()}}
                     Divider()
-                    Text("\(Self.versionLine) · 全局快捷键 ⌃⌥Space\n索引保存在 ~/Library/Application Support/Miji").font(.caption).foregroundStyle(.secondary)
+                    Text("\(Self.versionLine) · 全局快捷键 \(AppDelegate.searchShortcutLabel)\n索引保存在 ~/Library/Application Support/Miji").font(.caption).foregroundStyle(.secondary)
                 }
             }.formStyle(.grouped)
         }.frame(width:720,height:650)

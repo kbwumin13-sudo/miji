@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><img src="https://img.shields.io/badge/release-v1.4.3-087e65" alt="觅迹 1.4.3"></a>
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0"><img src="https://img.shields.io/badge/release-v1.5.0-087e65" alt="觅迹 1.5.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-172f2a?logo=apple&logoColor=white" alt="macOS 14 或更新版本">
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-172f2a" alt="Apple Silicon arm64">
   <img src="https://img.shields.io/badge/processing-on--device-087e65" alt="识别、索引与查询全部在本机完成">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3"><b>下载觅迹 ↗</b></a> &nbsp; · &nbsp;
+  <a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0"><b>下载觅迹 ↗</b></a> &nbsp; · &nbsp;
   <a href="#快速开始">快速开始</a> &nbsp; · &nbsp;
   <a href="#搜索语法">搜索语法</a> &nbsp; · &nbsp;
   <a href="README.en.md">English</a>
@@ -71,7 +71,7 @@
 
 **Apple Silicon · macOS 14 或更新版本**
 
-1. [下载觅迹 1.4.3](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3)，解压 `Miji-1.4.3-macOS-arm64.zip`，将「觅迹.app」拖入「应用程序」。
+1. [下载觅迹 1.5.0](https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0)，解压 `Miji-1.5.0-macOS-arm64.zip`，将「觅迹.app」拖入「应用程序」。
 2. **首次打开**：应用使用 ad-hoc 签名，尚未经过 Apple 公证。若提示无法验证开发者，先尝试打开一次，再到「系统设置 → 隐私与安全性」点击「仍要打开」。若提示「已损坏」，确认安装包来自本仓库的 Releases 后，在终端执行：
 
    ```sh
@@ -132,6 +132,17 @@
 
 每次最多显示 500 个结果，可用类型、位置或更多关键词缩小范围。
 
+### 1.5.0 自动补查与筛选
+
+只记得一句话时，直接输入它，无需选择文件夹。文件名和已索引内容照常先返回。输入停顿约 450 毫秒、结果不足 8 项或检索受限时，觅迹会在启用且在线的位置中，按条件继续检查部分未收录的本地文本。命中项自动出现在原列表里，附命中片段和可用行号。改词或收起浮窗就停止。仅文件名模式不读正文。
+
+补查使用已有目录记录，不遍历磁盘，不临时运行 OCR，不下载云端文件，不把读到的正文写进索引。每次最多检查 128 份文本、32 MiB 输入或 16,384 条候选记录，约 2 秒后停止调度。达到上限会提示覆盖受限。系统、依赖和工具缓存等目录仍按默认规则跳过。候选较多时，优先检查近期文档，大文件可能只检查开头 64 KiB。
+
+- 「筛选」或「⋯」可按修改日期、大小和指定文件夹缩小范围，保存或移除常用搜索。相对日期在重新搜索时计算。
+- 右键结果可限定所在文件夹或检查索引。「折叠相同正文」按相同的已索引内容合并当前结果，取消折叠即可查看全部副本，不改原文件。
+- 在「索引与设置」检查或拖入文件，查看提取状态、统计仅文件名的文档数量，或单独重试。手动为重要子目录开启持续收录会增加空间占用。撤销规则不会删除已有正文。
+- `compact` 默认保留所有离线位置和已保存正文，只生成新库。仅显式指定 `--strip-filtered-content` 或 `--prune-small-offline-roots` 才会按默认策略过滤正文或舍弃不超过 20 条记录的离线外置位置。后者可能包含真实磁盘。历史体积实验包含过滤，不代表普通压缩的收益。
+
 ## 支持范围
 
 | 内容 | 如何搜索 |
@@ -157,11 +168,15 @@
 
 ## 性能与验证
 
+### 1.5.0 搜索表现
+
+在同一台 Mac 上，800 份合成资料的 24 个任务交替运行，去掉首轮后每版共 168 次。前十项和摘要稳定的 P95 从 148.28 降至 125.73 毫秒，首个相关结果的 P95 从 39.95 变为 40.80 毫秒。结果顺序及前十条摘要一致。测量截至应用模型发布结果，不含窗口绘制。详见[方法、自动补查实测与边界](docs/benchmarks/v1.5.0.md)。
+
 ### 索引体积与空间回收（2026-12-23）
 
-全盘监控 `/` 时，旧版会把系统目录、开发依赖（`node_modules` / `site-packages` / Go 模块缓存）、隐藏工具目录和 AI 会话日志（`.jsonl` / 工具输出）全部写入正文与 1–3 gram 倒排索引，且删除更新留下的空闲页长期不回收。现在文件名索引与正文/OCR 提取解耦：保留全盘文件名搜索，自动跳过非用户文档的噪音正文提取；新库与压缩库默认启用 `auto_vacuum=INCREMENTAL`，后台空闲期按需增量回收死页并合并 FTS5 段碎片；同时内置 `miji-cli compact` 供存量库无损瘦身，并过滤一次性 `.dmg` 安装镜像以免污染外置卷列表。
+全盘监控 `/` 时，旧版会把系统目录、开发依赖（`node_modules` / `site-packages` / Go 模块缓存）、隐藏工具目录和 AI 会话日志（`.jsonl` / 工具输出）全部写入正文与 1–3 gram 倒排索引，且删除更新留下的空闲页长期不回收。现在文件名索引与正文/OCR 提取解耦：保留全盘文件名搜索，自动跳过非用户文档的噪音正文提取；新库与压缩库默认启用 `auto_vacuum=INCREMENTAL`，后台空闲期按需增量回收死页并合并 FTS5 段碎片；同时内置 `miji-cli compact` 默认保留存量索引。自动添加外置盘时过滤一次性 `.dmg` 安装镜像以免污染外置卷列表。
 
-在同一台 Apple Silicon Mac 的真实全盘索引（2,836,505 个文件，含 `/` 与 `/Volumes/MacData`）上执行 `miji-cli compact` 的实测对照：
+在同一台 Apple Silicon Mac 的真实全盘索引（2,836,505 个文件，含 `/` 与 `/Volumes/MacData`）上进行过包含正文过滤和空间回收的历史实验。下表不代表 1.5.0 默认压缩的收益：
 
 | 指标 | 优化前 | 优化后 | 变化 |
 | --- | ---: | ---: | ---: |
@@ -172,7 +187,7 @@
 | 文件名索引记录 | 2,836,505 | **2,836,505** | 100% 完整保留 |
 | 有效文档正文与图片 OCR | — | **110,537 份（91,936 去重块）** | 原样保留，无需重跑提取 |
 
-压缩后通过 `content_fts` `optimize` + `integrity-check`、`PRAGMA quick_check` 与外键校验，并验证中文正文、图片 OCR/标签与被跳过正文的日志文件名均可正常命中。具体缩减幅度取决于本机开发依赖、系统文档与高频日志占比；智能过滤默认开启，可在索引偏好中通过 `smartContentFiltering` 切换。
+压缩后通过 `content_fts` `optimize` + `integrity-check`、`PRAGMA quick_check` 与外键校验，并验证中文正文、图片 OCR/标签与被跳过正文的日志文件名均可正常命中。具体缩减幅度取决于本机开发依赖、系统文档与高频日志占比；智能过滤默认开启，可为重要子目录单独设置收录规则。
 
 ### 1.4.3 增量索引
 
@@ -272,4 +287,4 @@ python3 scripts/e2e-check.py --cli .build/release/miji-cli   # 端到端检查
 
 觅迹采用 [MIT 许可证](LICENSE) 开源。
 
-<p align="center"><b>少翻几个文件夹，多留一点时间给正在做的事。</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.4.3">下载觅迹 ↗</a></p>
+<p align="center"><b>少翻几个文件夹，多留一点时间给正在做的事。</b><br><a href="https://github.com/kbwumin13-sudo/miji/releases/tag/v1.5.0">下载觅迹 ↗</a></p>

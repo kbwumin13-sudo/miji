@@ -9,6 +9,13 @@ import MijiCore
 @MainActor
 enum MijiEntry {
     static func main() {
+        // A background acceptance build must fail closed if LaunchServices
+        // didn't deliver its private test directory and pause flags.
+        if Bundle.main.bundleIdentifier?.hasPrefix("com.haiyu.miji.validation.") == true {
+            let env = ProcessInfo.processInfo.environment
+            guard env["MIJI_UI_TESTING"] == "1", env["MIJI_UI_PAUSE_INDEX"] == "1",
+                  env["MIJI_NO_AUTOSTART"] == "1", env["MIJI_DATA_DIR"]?.hasPrefix("/") == true else { return }
+        }
         let app=NSApplication.shared
         app.setActivationPolicy(.accessory)
         let delegate=AppDelegate()
@@ -154,6 +161,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,@preconcurrency QLPreview
             self.applyUITestPreset()
             self.showSearch()
             if !Self.isBackgroundUITesting { self.model.browse.loadApps() }
+            else if Bundle.main.bundleIdentifier?.hasPrefix("com.haiyu.miji.validation.") == true {
+                if ProcessInfo.processInfo.environment["MIJI_UI_SETTINGS"] == "1" { self.openSettings() }
+                DispatchQueue.main.asyncAfter(deadline:.now()+30) { NSApp.terminate(nil) }
+            }
         }
     }
     private func moveBrowseSelection(_ direction: Int) {
@@ -207,6 +218,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,@preconcurrency QLPreview
         if let root=env["MIJI_UI_ROOT_ID"] {model.rootID=root}
         if let preview=env["MIJI_UI_PREVIEW"].flatMap(SearchPreviewMode.init(rawValue:)) {model.previewMode=preview}
         model.gridEnabled=env["MIJI_UI_GRID"] == "1"
+        if let date = env["MIJI_UI_DATE"].flatMap(ModifiedRange.init(rawValue:)) { model.refinements.date = date }
+        if let size = env["MIJI_UI_SIZE"].flatMap(FileSizeRange.init(rawValue:)) { model.refinements.size = size }
+        if let directory = env["MIJI_UI_DIRECTORY"],model.rootID != nil { model.refinements.directory = directory }
+        if env["MIJI_UI_FOLD"] == "1" { model.refinements.fold = true }
         if let query=env["MIJI_UI_QUERY"] {model.query=query}
     }
     private func present(_ window:NSWindow,activate:Bool = false) {

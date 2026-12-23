@@ -12,6 +12,7 @@ private final class SearchTicket: @unchecked Sendable {
 
 /// Every condition that affects the result set, plus a monotonic request generation.
 struct SearchSnapshot: Equatable {
+    var refinements = Refinements()
     let generation: UInt64
     let query: String
     let kind: FileKind?
@@ -32,7 +33,7 @@ struct SearchStatus {
     let error: String?
     let isLimited: Bool
 }
-enum SearchFilterID: String { case kind, root, scope, sort, onlineOnly }
+enum SearchFilterID: String { case kind, root, scope, sort, onlineOnly, date, size, directory, fold }
 struct SearchFilter: Identifiable {
     let id: SearchFilterID
     let label: String
@@ -69,7 +70,22 @@ final class AppModel: ObservableObject {
     @Published var lastProgressAt: Date?
     @Published var preferences = IndexingPreferences()
     @Published var kind: FileKind? { didSet { if kind != oldValue { scheduleSearch() } } }
-    @Published var rootID: String? { didSet { if rootID != oldValue { scheduleSearch() } } }
+    @Published var rootID: String? { didSet { if rootID != oldValue { refinements.directory = nil; scheduleSearch() } } }
+    @Published var refinements = Refinements() { didSet { if refinements != oldValue { scheduleSearch() } } }
+    @Published var onlineOverride: Bool? { didSet { if onlineOverride != oldValue { scheduleSearch() } } }
+    var onlyOnline: Bool { onlineOverride ?? !preferences.retainOffline }
+    @Published var savedSearches = SavedSearch.load() {
+        didSet { if let data = try? JSONEncoder().encode(savedSearches) { UserDefaults.standard.set(data,forKey:"savedSearches") } }
+    }
+    @Published var foldedCount = 0
+    @Published var lookupStatus: String?
+    private var lookupTicket: SearchTicket?
+    private var temporaryResults = [SearchHit]()
+    private let groupingQueue = DispatchQueue(label:"local.miji.group",qos:.userInitiated)
+    private let lookupQueue = DispatchQueue(label:"local.miji.lookup", qos:.utility)
+    var canLookup: Bool {
+        mode.searchesIndex && QueryParser.parse(query).terms.contains { $0.field == .text && !$0.isExcluded }
+    }
     @Published var scope = SearchScope.all { didSet { if scope != oldValue { scheduleSearch() } } }
     @Published var sort = SearchSort.relevance { didSet { if sort != oldValue { scheduleSearch() } } }
     @Published var paused = false
@@ -199,7 +215,7 @@ final class AppModel: ObservableObject {
         // A bounded, cancellable QA delay makes the real pending state observable.
         // It is disabled outside explicitly isolated UI test launches.
         testContentDelay = env["MIJI_UI_TESTING"] == "1" ? min(5000,max(0,Double(env["MIJI_UI_CONTENT_DELAY_MS"] ?? "0") ?? 0))/1000 : 0
-        let support=env["MIJI_DATA_DIR"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Miji")
+        let support = env["MIJI_DATA_DIR"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Miji")
         do {
             try FileManager.default.createDirectory(at:support,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             let url=support.appendingPathComponent("index.sqlite")
@@ -222,7 +238,7 @@ final class AppModel: ObservableObject {
         if env["MIJI_NO_AUTOSTART"] == "1" { preferences.autoAddExternal=false }
         do {
             if let database, try database.roots().isEmpty, env["MIJI_NO_AUTOSTART"] != "1" {
-                let initial=env["MIJI_INITIAL_ROOT"].map { URL(fileURLWithPath:$0) } ?? URL(fileURLWithPath:"/")
+                let initial = env["MIJI_INITIAL_ROOT"].map { URL(fileURLWithPath:$0) } ?? URL(fileURLWithPath:"/")
                 var root=try VolumeIdentity.root(for:initial); if root.path == "/" {root.name="这台 Mac"}; try database.saveRoot(root)
             }
         } catch { message=error.localizedDescription }
@@ -258,6 +274,7 @@ final class AppModel: ObservableObject {
         DispatchQueue.global(qos:.utility).async { try? engine.completeUpgrade(cancelled:{lifetime.isCancelled}) }
     }
     func prepareForTermination(completion:@escaping ()->Void) {
+        lookupTicket?.cancel()
         lifetimeTicket.cancel();searchTicket?.cancel();previewTicket?.cancel();searchWork?.cancel();refreshWork?.cancel();indexRefreshWork?.cancel();activityWork?.cancel()
         service?.stop()
         let engine=nameEngine
@@ -336,7 +353,7 @@ final class AppModel: ObservableObject {
         searchIndexChangesIfReady()
     }
     private func searchIndexChangesIfReady() {
-        guard searchNeedsRefresh,canSearch,searchTicket == nil else { return }
+        guard lookupStatus == nil,searchNeedsRefresh,canSearch,searchTicket == nil else { return }
         searchNeedsRefresh=false
         let preservePresentation=searchPhase == .complete && displayedSnapshot == currentSnapshot
         if !preservePresentation { beginSearchPresentation() }
@@ -355,6 +372,10 @@ final class AppModel: ObservableObject {
         if visible && mode == .clipboard { browse.checkClipboard() }
     }
     private func scheduleSearch() {
+        lookupTicket?.cancel(); lookupTicket = nil
+        if lookupStatus != nil { lookupStatus = nil }
+        temporaryResults = []
+        foldedCount = 0
         clearSelectionFeedback()
         searchWork?.cancel(); searchWork=nil
         searchTicket?.cancel(); searchTicket=nil
@@ -394,7 +415,8 @@ final class AppModel: ObservableObject {
         let ticket=SearchTicket(); searchTicket=ticket
         let text=query
         let browsingRecent = self.browsingRecent
-        var requestOptions = SearchOptions(kind:effectiveKind,rootID:rootID,scope:effectiveScope,sort:effectiveSort,onlineOnly:!preferences.retainOffline,limit:resultLimit)
+        var requestOptions = SearchOptions(kind:effectiveKind,rootID:rootID,scope:effectiveScope,sort:effectiveSort,onlineOnly:onlyOnline,limit:resultLimit)
+        requestOptions.constraints = refinements.bounds()
         if mode == .files { requestOptions.excludedKind = .application }
         let options = requestOptions
         let startedAt=Date()
@@ -504,9 +526,22 @@ final class AppModel: ObservableObject {
             return hit
         }
     }
-    private func publish(_ result:[SearchHit],token:UUID,ticket:SearchTicket,elapsed:Double?,finished:Bool,
-                         limited:Bool? = nil,preservePresentation:Bool = false,contentResults:[SearchHit] = []) {
+    private func publish(_ raw:[SearchHit],token:UUID,ticket:SearchTicket,elapsed:Double?,finished:Bool,
+                         limited:Bool? = nil,preservePresentation:Bool = false,contentResults:[SearchHit] = [],grouped:[SearchHit]? = nil) {
         guard searchToken==token,!ticket.isCancelled else { return }
+        if refinements.fold, grouped == nil, finished, raw.count > 1, let reader = searchDatabase {
+            groupingQueue.async { [weak self] in
+                let visible = (try? reader.folded(raw,cancelled:{ticket.isCancelled})) ?? raw
+                DispatchQueue.main.async {
+                    self?.publish(raw,token:token,ticket:ticket,elapsed:elapsed,finished:true,limited:limited,
+                                  preservePresentation:preservePresentation,contentResults:contentResults,grouped:visible)
+                }
+            }
+            return
+        }
+        let ranked = grouped ?? raw
+        let result = temporaryResults.isEmpty ? ranked : combine(ranked, with:temporaryResults)
+        if refinements.fold { foldedCount = raw.count - ranked.count }
         let previous=selected
         let preserved=previous.flatMap { old in result.first { $0.file.rootID == old.file.rootID && $0.file.relativePath == old.file.relativePath } }
         if preservePresentation && !finished && (result.isEmpty || (previous != nil && preserved == nil)) { return }
@@ -526,6 +561,11 @@ final class AppModel: ObservableObject {
         else { selectedID=result.first?.id }
         if finished {
             committedContentResults=contentResults
+            if !preservePresentation, searchExecutor == nil, supplementaryExecutor == nil, effectiveScope != .name,
+               (result.count < 8 || searchLimited), result.count < resultLimit, preferences.documents,
+               effectiveKind == nil || effectiveKind == .document || effectiveKind == .code, canLookup {
+                beginLookup()
+            }
             finishSearch()
         }
     }
@@ -566,6 +606,7 @@ final class AppModel: ObservableObject {
             if !keyChanged && identity == previousIdentity { return }
             let content=try? database.storedContent(fileID:hit.id)
             var resolution=PreviewResolver.resolve(hit:hit,content:content,query:query,cancelled:{ticket.isCancelled})
+            if hit.id < 0 { resolution.line = hit.temporaryLine; resolution.text = hit.snippet }
             guard !ticket.isCancelled else{return}
             let localURL=PreviewResolver.localURL(for:hit)
             if (hit.file.kind == .code || hit.file.fileExtension.lowercased()=="pdf"),let url=localURL,
@@ -599,6 +640,64 @@ final class AppModel: ObservableObject {
         previewNeedsContentCheck=false
         previewText="";previewWarning=nil;previewPage=nil;previewLine=nil;previewPDF=nil;previewLocalURL=nil;previewLoading=false
     }
+    private func combine(_ ranked: [SearchHit], with extra: [SearchHit]) -> [SearchHit] {
+        var paths = Set(ranked.map(\.path))
+        let all = ranked + extra.filter { paths.insert($0.path).inserted }
+        if sort == .relevance { return Array(all.prefix(resultLimit)) }
+        return SearchResultMerger.merge(nameResults:[],contentResults:all,scope:.content,sort:sort,limit:resultLimit)
+    }
+
+    /// Keep indexed results actionable. Only a settled, sparse query gets a
+    /// low-priority read, and a refresh of the same query never starts a loop.
+    func beginLookup(_ url: URL? = nil) {
+        guard canLookup, let indexURL = database?.url, searchVisible else { return }
+        lookupTicket?.cancel()
+        let ticket = SearchTicket()
+        lookupTicket = ticket
+        let options: SearchOptions = {
+            var value = SearchOptions(kind:effectiveKind,rootID:rootID,scope:scope == .all ? .all : .content,sort:sort,limit:500)
+            value.constraints = refinements.bounds()
+            return value
+        }()
+        let preferences = self.preferences, text = query, existing = hits, limited = searchLimited, engine = nameEngine
+        lookupStatus = "正在检查未收录的文本…"
+        let delay = url == nil ? max(0,0.45 - Date().timeIntervalSince(searchStartedAt)) : 0
+        lookupQueue.asyncAfter(deadline:.now()+delay) { [weak self] in
+            guard !ticket.isCancelled else { return }
+            do {
+                let reader = try SearchDatabase(url:indexURL,readOnly:true)
+                let value = try ContentLookup.run(query:text,database:reader,options:options,nameEngine:engine,fileURL:url,preferences:preferences,
+                    continueIndexed:limited,existing:existing,cancelled:{ticket.isCancelled},progress:{ progress in
+                        DispatchQueue.main.async { self?.presentLookup(progress,ticket:ticket,finished:false) }
+                    })
+                DispatchQueue.main.async { self?.presentLookup(value,ticket:ticket,finished:true) }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self,self.lookupTicket === ticket,!ticket.isCancelled else { return }
+                    self.searchLimited = true; self.lookupStatus = nil; self.lookupTicket = nil
+                    if url != nil { self.message = error.localizedDescription }
+                    self.searchIndexChangesIfReady()
+                }
+            }
+        }
+    }
+
+    private func presentLookup(_ value: LookupProgress,ticket:SearchTicket,finished:Bool) {
+        guard lookupTicket === ticket,!ticket.isCancelled else { return }
+        if !value.matches.isEmpty {
+            let previous = selectedID
+            temporaryResults = value.matches
+            hits = combine(hits,with:value.matches)
+            if previous == nil || !hits.contains(where:{$0.id == previous}) { selectedID = hits.first?.id }
+            if firstBatchMilliseconds == nil { firstBatchMilliseconds = Date().timeIntervalSince(searchStartedAt)*1000 }
+        }
+        if finished {
+            if value.limited || value.partial > 0 || value.unavailable > 0 { searchLimited = true }
+            if !value.matches.isEmpty { completedMilliseconds = Date().timeIntervalSince(searchStartedAt)*1000 }
+            lookupTicket = nil; lookupStatus = nil
+            searchIndexChangesIfReady()
+        } else { lookupStatus = "正在检查未收录的文本 · \(value.checked) 份" }
+    }
     func addFolder() {
         let panel=NSOpenPanel(); panel.canChooseDirectories=true; panel.canChooseFiles=false; panel.allowsMultipleSelection=true; panel.prompt="加入索引"; panel.message="选择文件夹或磁盘。内容只保存在这台 Mac。"
         guard panel.runModal() == .OK else { return }
@@ -621,18 +720,18 @@ final class AppModel: ObservableObject {
         var root=root; root.enabled=enabled
         service?.mutate({try $0.saveRoot(root)}) { [weak self] error in if let error {DispatchQueue.main.async {self?.message=error.localizedDescription}} }
     }
-    func retryContent() {
-        let roots=roots
-        service?.mutate({db in for root in roots {try db.resetContent(rootID:root.id,kind:nil)}}) { [weak self] error in if let error {DispatchQueue.main.async {self?.message=error.localizedDescription}} }
+    func retryContent(_ file: FileRecord? = nil) {
+        service?.mutate({db in _ = try db.retryExtraction(file)}) { [weak self] error in if let error {DispatchQueue.main.async {self?.message=error.localizedDescription}} }
     }
     func savePreferences() {
+        if onlineOverride == !preferences.retainOffline { onlineOverride = nil }
         if let data=try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data,forKey:"indexingPreferences") }
         service?.configure(preferences)
         if let snapshot=currentSnapshot,snapshot != makeSnapshot(generation:generation) { scheduleSearch() }
     }
     func togglePause() { paused.toggle(); service?.setPaused(paused) }
     private func makeSnapshot(generation: UInt64) -> SearchSnapshot {
-        SearchSnapshot(generation:generation,query:query,kind:effectiveKind,rootID:rootID,scope:effectiveScope,sort:effectiveSort,onlineOnly:!preferences.retainOffline,limit:resultLimit)
+        SearchSnapshot(refinements:refinements,generation:generation,query:query,kind:effectiveKind,rootID:rootID,scope:effectiveScope,sort:effectiveSort,onlineOnly:onlyOnline,limit:resultLimit)
     }
     var searchStatus: SearchStatus {
         SearchStatus(phase:searchPhase,count:displayedSnapshot == currentSnapshot ? hits.count : 0,
@@ -645,7 +744,11 @@ final class AppModel: ObservableObject {
         if let rootID { result.append(SearchFilter(id:.root,label:roots.first { $0.id == rootID }?.name ?? "指定位置")) }
         if !browsingRecent && scope != .all { result.append(SearchFilter(id:.scope,label:scope == .name ? "仅文件名" : "仅内容")) }
         if !browsingRecent && sort != .relevance { result.append(SearchFilter(id:.sort,label:sort == .modified ? "最近修改" : sort == .size ? "按大小" : "按名称")) }
-        if !preferences.retainOffline { result.append(SearchFilter(id:.onlineOnly,label:"仅在线")) }
+        if let dir = refinements.directory { result.append(.init(id:.directory,label:(dir as NSString).lastPathComponent)) }
+        if refinements.size != .any { result.append(.init(id:.size,label:refinements.size.rawValue)) }
+        if refinements.date != .any { result.append(.init(id:.date,label:refinements.date.rawValue)) }
+        if refinements.fold { result.append(.init(id:.fold,label:foldedCount > 0 ? "已折叠 \(foldedCount) 份" : "折叠相同正文")) }
+        if onlyOnline { result.append(SearchFilter(id:.onlineOnly,label:"仅在线")) }
         return result
     }
     func removeFilter(_ id: SearchFilterID) {
@@ -654,10 +757,15 @@ final class AppModel: ObservableObject {
         case .root: rootID=nil
         case .scope: scope = .all
         case .sort: sort = .relevance
-        case .onlineOnly: preferences.retainOffline=true; savePreferences()
+        case .date: refinements.date = .any
+        case .size: refinements.size = .any
+        case .directory: refinements.directory = nil
+        case .fold: refinements.fold = false
+        case .onlineOnly: onlineOverride = nil; preferences.retainOffline=true; savePreferences()
         }
     }
     func resetInterfaceFilters() {
+        refinements = Refinements(); onlineOverride = nil
         removeFilter(.kind); rootID=nil; scope = .all; sort = .relevance
         if !preferences.retainOffline { preferences.retainOffline=true; savePreferences() }
     }
@@ -734,6 +842,7 @@ final class AppModel: ObservableObject {
     func copySelectedFile(to pasteboard:NSPasteboard = .general) { performFileAction(.copyFile,pasteboard:pasteboard) }
     /// Write history before the next search reads it, including after reopening the panel.
     private func recordOpen(_ id:Int64) {
+        guard id > 0 else { return }
         let engine=nameEngine
         searchQueue.async { engine?.recordOpen(id) }
     }
